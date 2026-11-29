@@ -252,7 +252,7 @@ test('HTML defaults remain accessible and URL hashes contain only neutral return
   assert.match(html, /https:\/\/allmyfriendsalbum.com\/#waitlist-thanks/);
   assert.match(html, /https:\/\/allmyfriendsalbum.com\/#feedback-thanks/);
   assert.doesNotMatch(html, /64 (?:pages|colour)|six pages|26 unique/i);
-  assert.match(html, /src="order-config.js\?v=20261129-v4" defer><\/script><script src="script.js\?v=20261129-v4" defer>/);
+  assert.match(html, /src="order-config.js\?v=20261129-v4" defer><\/script><script src="script.js\?v=20261129-labels" defer>/);
   for (const asset of [...html.matchAll(/(?:src|href)="(assets\/[^"?]+)"/g)].map(match => match[1])) {
     assert.ok(fs.existsSync(path.join(__dirname, '..', asset)), asset);
   }
