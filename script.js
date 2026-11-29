@@ -133,10 +133,10 @@ async function submitForm(form, status, dependencies = {}) {
 
 function initGallery() {
   const previews = {
-    'friend-yellow': 'Yellow friend pages: a portrait, favourite things, This or that choices, shared memories and drawing spaces.',
-    'friend-pink': 'Pink friend pages: a portrait, favourite things, This or that choices, shared memories and drawing spaces.',
-    'friend-blue': 'Blue friend pages: a portrait, favourite things, This or that choices, shared memories and drawing spaces.',
-    'friend-green': 'Green friend pages: a portrait, favourite things, This or that choices, shared memories and drawing spaces.',
+    'friend-yellow': 'Yellow layout: a portrait, favourite things, This or that choices, shared memories and drawing spaces.',
+    'friend-pink': 'Pink layout: a portrait, favourite things, This or that choices, shared memories and drawing spaces.',
+    'friend-blue': 'Blue layout: a portrait, favourite things, This or that choices, shared memories and drawing spaces.',
+    'friend-green': 'Green layout: a portrait, favourite things, This or that choices, shared memories and drawing spaces.',
     'about-me': 'All about me: the owner’s portrait, height, favourite colours and season, feelings and habits.',
     'birthday-calendar': 'The twelve months of the birthday calendar, with space for friends’ names and birthdays.'
   };
