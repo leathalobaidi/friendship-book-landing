@@ -9,5 +9,8 @@ globalThis.ALL_MY_FRIENDS_ORDER = Object.freeze({
   priceLabel: '',
   deliveryLabel: '',
   orderClosesAt: '',
-  dispatchEstimate: ''
+  dispatchEstimate: '',
+  arrivalEstimate: '',
+  termsUrl: '',
+  batchTerms: ''
 });

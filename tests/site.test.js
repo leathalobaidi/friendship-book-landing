@@ -6,12 +6,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { normalizeOrderConfig, applyOrderConfig, submitForm, FORM_TIMEOUT_MS } = require('../script.js');
+const { normalizeOrderConfig, applyOrderConfig, submitForm, FORM_TIMEOUT_MS, signupSource } = require('../script.js');
 const now = Date.parse('2026-11-29T12:00:00Z');
 const valid = {
   stage: 'preorder', checkoutUrl: 'https://buy.stripe.com/local-test-fixture',
   batchName: 'Test batch only', priceLabel: 'Test price only', deliveryLabel: 'Test delivery only',
-  orderClosesAt: '2027-01-31T23:59:00Z', dispatchEstimate: 'Test estimate only'
+  orderClosesAt: '2027-01-31T23:59:00Z', dispatchEstimate: 'Test estimate only', arrivalEstimate: 'Arrival test',
+  termsUrl: 'https://allmyfriendsalbum.com/terms', batchTerms: 'Test minimum and refund arrangements'
 };
 
 test('published config defaults to sign-ups with no checkout or invented batch details', () => {
@@ -69,9 +70,9 @@ class NodeMock {
   removeAttribute(key) { delete this.attributes[key]; }
 }
 function orderDOM() {
-  const ids = Object.fromEntries(['next-print-run', 'order-checkout', 'availability', 'ordering-answer', 'signup-intro', 'parent-order-title', 'parent-order-copy', 'parent-dispatch-copy'].map(id => [id, new NodeMock()]));
+  const ids = Object.fromEntries(['next-print-run', 'order-checkout', 'availability', 'ordering-answer', 'signup-intro', 'hero-order', 'order-terms'].map(id => [id, new NodeMock()]));
   const ctas = [new NodeMock(), new NodeMock()];
-  const details = ['batchName', 'priceLabel', 'deliveryLabel', 'orderClosesAt', 'dispatchEstimate'].map(orderDetail => new NodeMock({ orderDetail }));
+  const details = ['batchName', 'priceLabel', 'deliveryLabel', 'orderClosesAt', 'dispatchEstimate', 'arrivalEstimate', 'batchTerms'].map(orderDetail => new NodeMock({ orderDetail }));
   return { ids, ctas, details, getElementById: id => ids[id], querySelectorAll: selector => selector === '[data-order-cta]' ? ctas : details };
 }
 
@@ -82,18 +83,18 @@ test('sign-up state has no payment href, and valid state renders plain text and 
   assert.equal(root.ids['order-checkout'].attributes.href, undefined);
   assert.ok(root.ctas.every(node => node.attributes.href === '#waitlist'));
   const unsafeText = '<img src=x onerror="throw new Error()"> & <script>bad()</script>';
-  applyOrderConfig({ ...valid, batchName: unsafeText, priceLabel: unsafeText, deliveryLabel: unsafeText, dispatchEstimate: unsafeText }, root, now);
+  applyOrderConfig({ ...valid, batchName: unsafeText, priceLabel: unsafeText, deliveryLabel: unsafeText, dispatchEstimate: unsafeText, arrivalEstimate: unsafeText, batchTerms: unsafeText }, root, now);
   assert.equal(root.ids['next-print-run'].hidden, false);
   assert.equal(root.ids['order-checkout'].attributes.href, valid.checkoutUrl);
-  assert.ok(root.ctas.every(node => node.textContent === 'Preorder the next print run' && node.attributes.href === valid.checkoutUrl));
+  assert.ok(root.ctas.every(node => node.textContent === 'Preorder now' && node.attributes.href === '#next-print-run'));
   for (const node of root.details.filter(node => node.dataset.orderDetail !== 'orderClosesAt')) assert.equal(node.textContent, unsafeText);
   assert.match(root.details[3].textContent, /31 January 2027/);
   assert.match(root.details[3].textContent, /GMT/);
-  assert.match(root.ids.availability.textContent, /Preorders are open/);
+  assert.ok(root.ids.availability.textContent.includes(unsafeText));
   assert.match(root.ids['ordering-answer'].textContent, /Preorders are open/);
   assert.match(root.ids['signup-intro'].textContent, /updates/);
-  assert.equal(root.ids['parent-order-title'].textContent, 'Order this batch online.');
-  assert.doesNotMatch(root.ids['parent-dispatch-copy'].textContent, /when ordering opens/);
+  assert.equal(root.ids['hero-order'].hidden, false);
+  assert.equal(root.ids['order-terms'].attributes.href, valid.termsUrl);
 });
 
 test('expired or invalid state removes previously enabled payment links and details', () => {
@@ -102,12 +103,12 @@ test('expired or invalid state removes previously enabled payment links and deta
   applyOrderConfig(valid, root, Date.parse(valid.orderClosesAt));
   assert.equal(root.ids['next-print-run'].hidden, true);
   assert.equal(root.ids['order-checkout'].attributes.href, undefined);
-  assert.ok(root.ctas.every(node => node.attributes.href === '#waitlist' && node.textContent === 'Join the next print run'));
+  assert.ok(root.ctas.every(node => node.attributes.href === '#waitlist' && node.textContent === 'Join the list'));
   assert.ok(root.details.every(node => node.textContent === ''));
-  assert.match(root.ids.availability.textContent, /Sign-ups are open/);
+  assert.match(root.ids.availability.textContent, /aiming for £20/);
   assert.match(root.ids['signup-intro'].textContent, /when orders open/);
-  assert.equal(root.ids['parent-order-title'].textContent, 'Order when the batch opens.');
-  assert.match(root.ids['parent-dispatch-copy'].textContent, /when ordering opens/);
+  assert.equal(root.ids['hero-order'].hidden, true);
+  assert.equal(root.ids['order-terms'].attributes.href, undefined);
 });
 
 function formFixture(kind = 'waitlist') {
@@ -135,7 +136,7 @@ test('HTTP OK plus literal provider success resets form and excludes redirect fr
   let request;
   await submitForm(fixture.form, fixture.status, { ...fixture.deps, fetch: async (url, options) => { request = { url, options }; return response(true, true); } });
   assert.equal(fixture.status.dataset.state, 'success');
-  assert.match(fixture.status.textContent, /next print-run orders open, with price and delivery details/);
+  assert.match(fixture.status.textContent, /orders open with the price and delivery dates/);
   assert.equal(fixture.form.resets, 1);
   assert.equal(fixture.button.disabled, false);
   assert.equal(fixture.button.textContent, 'Join the list');
@@ -213,7 +214,7 @@ test('feedback uses its own success message, and duplicate/invalid submits do no
 });
 
 test('preorder waitlist success describes current updates and expiry restores future-order message', async () => {
-  for (const [clock, expected] of [[now, /next print-run updates, including price and delivery details/], [Date.parse(valid.orderClosesAt), /when next print-run orders open/]]) {
+  for (const [clock, expected] of [[now, /next print-run updates, including price and delivery details/], [Date.parse(valid.orderClosesAt), /when orders open/]]) {
     const fixture = formFixture();
     await submitForm(fixture.form, fixture.status, { ...fixture.deps, orderConfig: valid, now: clock, fetch: async () => response(true, true) });
     assert.equal(fixture.status.dataset.state, 'success');
@@ -252,8 +253,43 @@ test('HTML defaults remain accessible and URL hashes contain only neutral return
   assert.match(html, /https:\/\/allmyfriendsalbum.com\/#waitlist-thanks/);
   assert.match(html, /https:\/\/allmyfriendsalbum.com\/#feedback-thanks/);
   assert.doesNotMatch(html, /64 (?:pages|colour)|six pages|26 unique/i);
-  assert.match(html, /src="order-config.js\?v=20261129-v4" defer><\/script><script src="script.js\?v=20261129-labels" defer>/);
+  assert.match(html, /src="order-config.js\?v=84a" defer><\/script><script src="script.js\?v=84a" defer>/);
   for (const asset of [...html.matchAll(/(?:src|href)="(assets\/[^"?]+)"/g)].map(match => match[1])) {
     assert.ok(fs.existsSync(path.join(__dirname, '..', asset)), asset);
   }
+});
+
+test('checkout needs both published terms and a non-test hosted payment link', () => {
+  for (const update of [
+    { termsUrl: 'http://allmyfriendsalbum.com/terms' },
+    { termsUrl: 'javascript:alert(0)' },
+    { termsUrl: 'https://localhost/private' },
+    { checkoutUrl: 'https://buy.stripe.com/test_fixture' },
+    { checkoutUrl: 'https://buy.stripe.com/' }
+  ]) assert.equal(normalizeOrderConfig({ ...valid, ...update }, now).stage, 'signup');
+});
+
+test('only recognised source codes reach the form, never arbitrary URL contents', () => {
+  for (const tag of ['parent','printable','school','pta','whatsapp','instagram','email']) {
+    assert.equal(signupSource('?via=' + tag + '&private=abc'), tag);
+  }
+  for (const query of ['', '?via=a@b.org', '?via=<br>', '?utm_source=other', '?via=PTA']) {
+    assert.equal(signupSource(query), 'website');
+  }
+});
+
+test('all seven current gallery assets and downloadable pages are present', () => {
+  const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+  const srcs = Array.from(html.matchAll(/data-preview="([^"]+)"/g), m => m[1]);
+  assert.equal(new Set(srcs).size, 7);
+  for (const name of srcs) {
+    assert.ok(fs.statSync(path.join(__dirname, '../assets', name + '-84.webp')).size > 10000);
+  }
+  assert.match(html, /84 illustrated pages/);
+  assert.match(html, /28 friends/);
+  assert.doesNotMatch(html, /(?:80[- ](?:illustrated |interior )?page|26 (?:friends|complete)|170 gsm|[-]v4\.webp|deliver.{0,12}7 days|yellow friends)/i);
+  assert.match(html, /href="assets\/all-my-friends-try-it.pdf"/);
+  assert.match(html, /"isbn":"9781065644002"/);
+  assert.match(html, /name="email"[^>]+required/);
+  assert.doesNotMatch(html, /id="wl-name"|name="name"/);
 });

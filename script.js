@@ -1,22 +1,11 @@
 'use strict';
 
-const SIGNUP_AVAILABILITY = 'Sign-ups are open. Price and delivery details will arrive when ordering opens.';
-const SIGNUP_ANSWER = 'Sign-ups are open for the next print run. Join the list above and we’ll email you when orders open, with the price, delivery details and batch dates. No payment is taken when you join.';
-const signupProcessCopy = {
-  'signup-intro': 'Join the list for the next All My Friends print run. No payment now, just a note when orders open with price and delivery details.',
-  'parent-order-title': 'Order when the batch opens.',
-  'parent-order-copy': 'We’ll share the price and delivery details so you can decide.',
-  'parent-dispatch-copy': 'Books will be printed in a batch and sent out afterwards. Dates will be shared when ordering opens.'
-};
-const preorderProcessCopy = {
-  'signup-intro': 'Prefer to hear more first? Join the list for next print-run updates, including price and delivery details. No payment is taken when you sign up.',
-  'parent-order-title': 'Order this batch online.',
-  'parent-order-copy': 'Review the price and delivery details above, then order through our hosted checkout.',
-  'parent-dispatch-copy': 'Books will be printed in a batch and sent out afterwards. See the order closing date and estimated dispatch details above.'
-};
+const SIGNUP_AVAILABILITY = 'We’re aiming for £20 including UK delivery.';
+const SIGNUP_ANSWER = 'We’re collecting sign-ups for the next UK print run. Join the list and we’ll email you the price, postage and expected arrival dates before you pay. Joining the list doesn’t reserve a copy.';
+const SIGNUP_LABEL = 'Email me when orders open';
 const FORM_TIMEOUT_MS = 15000;
 const successMessages = {
-  waitlist: 'Thank you! We’ll email you when next print-run orders open, with price and delivery details.',
+  waitlist: 'You’re on the list! We’ll email you when orders open with the price and delivery dates.',
   feedback: 'Thank you! Your feedback will help us make All My Friends even better.'
 };
 
@@ -31,52 +20,59 @@ function isFutureTimestamp(value, now) {
   return Number.isFinite(timestamp) && timestamp > now;
 }
 
-function normalizeOrderConfig(raw, now = Date.now()) {
-  const signup = { stage: 'signup' };
-  if (!raw || raw.stage !== 'preorder') return signup;
-  const config = { stage: 'preorder' };
-  for (const field of ['checkoutUrl', 'batchName', 'priceLabel', 'deliveryLabel', 'orderClosesAt', 'dispatchEstimate']) {
-    if (typeof raw[field] !== 'string' || !raw[field].trim()) return signup;
-    config[field] = raw[field].trim();
-  }
+function validPublicLink(value) {
   let url;
-  try { url = new URL(config.checkoutUrl); } catch { return signup; }
+  try { url = new URL(value); } catch { return false; }
   const host = url.hostname.toLowerCase();
   const labels = host.split('.');
   const reserved = new Set(['localhost', 'local', 'example', 'test', 'invalid']);
-  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443') || host.length > 253 || labels.length < 2 || labels.some(label => reserved.has(label) || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) || /^[\d.]+$/.test(host)) return signup;
-  if (!isFutureTimestamp(config.orderClosesAt, now)) return signup;
+  return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+    host.length <= 253 && labels.length >= 2 && !/^[\d.]+$/.test(host) &&
+    labels.every(label => !reserved.has(label) && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+}
+
+function normalizeOrderConfig(raw, now = Date.now()) {
+  const signup = { stage: 'signup' };
+  if (raw?.stage !== 'preorder') return signup;
+  const config = { stage: 'preorder' };
+  for (const field of ['checkoutUrl', 'termsUrl', 'batchName', 'priceLabel', 'deliveryLabel', 'orderClosesAt', 'dispatchEstimate', 'arrivalEstimate', 'batchTerms']) {
+    if (typeof raw[field] !== 'string' || !raw[field].trim()) return signup;
+    config[field] = raw[field].trim();
+  }
+  if (!validPublicLink(config.checkoutUrl) || !validPublicLink(config.termsUrl) ||
+      !isFutureTimestamp(config.orderClosesAt, now)) return signup;
+  const url = new URL(config.checkoutUrl);
+  if (url.pathname === '/' || /^\/test_/i.test(url.pathname)) return signup;
   config.checkoutUrl = url.href;
   return config;
 }
 
 function applyOrderConfig(raw, root, now = Date.now()) {
   const config = normalizeOrderConfig(raw, now);
-  const section = root.getElementById('next-print-run');
-  const checkout = root.getElementById('order-checkout');
-  const ctas = root.querySelectorAll('[data-order-cta]');
-  // Restore a complete sign-up state first, including when a batch expires.
-  section.hidden = true;
-  checkout.removeAttribute('href');
-  root.querySelectorAll('[data-order-detail]').forEach(node => { node.textContent = ''; });
-  ctas.forEach(link => { link.textContent = 'Join the next print run'; link.setAttribute('href', '#waitlist'); });
-  root.getElementById('availability').textContent = SIGNUP_AVAILABILITY;
-  root.getElementById('ordering-answer').textContent = SIGNUP_ANSWER;
-  Object.entries(signupProcessCopy).forEach(([id, copy]) => { root.getElementById(id).textContent = copy; });
-  if (config.stage !== 'preorder') return config;
-  const closingLabel = new Intl.DateTimeFormat('en-GB', {
+  const open = config.stage === 'preorder';
+  const id = name => root.getElementById(name);
+  const closingLabel = open ? new Intl.DateTimeFormat('en-GB', {
     day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
     timeZone: 'Europe/London', timeZoneName: 'short'
-  }).format(new Date(config.orderClosesAt));
+  }).format(new Date(config.orderClosesAt)) : '';
   root.querySelectorAll('[data-order-detail]').forEach(node => {
-    node.textContent = node.dataset.orderDetail === 'orderClosesAt' ? closingLabel : config[node.dataset.orderDetail];
+    const key = node.dataset.orderDetail;
+    node.textContent = key === 'orderClosesAt' ? closingLabel : config[key] || '';
   });
-  checkout.setAttribute('href', config.checkoutUrl);
-  ctas.forEach(link => { link.textContent = 'Preorder the next print run'; link.setAttribute('href', config.checkoutUrl); });
-  root.getElementById('availability').textContent = 'Preorders are open for the next print run. See the batch, price and delivery details below.';
-  root.getElementById('ordering-answer').textContent = 'Preorders are open for the next print run. Review the batch, price, delivery and estimated dispatch details above, then order through our hosted checkout. You can also join the list for updates.';
-  Object.entries(preorderProcessCopy).forEach(([id, copy]) => { root.getElementById(id).textContent = copy; });
-  section.hidden = false;
+  for (const [link, url] of [['order-checkout', config.checkoutUrl], ['order-terms', config.termsUrl]]) {
+    if (open) id(link).setAttribute('href', url);
+    else id(link).removeAttribute('href');
+  }
+  // Always show price, arrival, terms and deadline before leaving for payment.
+  root.querySelectorAll('[data-order-cta]').forEach(link => {
+    link.textContent = open ? 'Preorder now' : 'Join the list';
+    link.setAttribute('href', open ? '#next-print-run' : '#waitlist');
+  });
+  id('next-print-run').hidden = !open;
+  id('hero-order').hidden = !open;
+  id('availability').textContent = open ? [config.priceLabel, config.deliveryLabel, 'Expected ' + config.arrivalEstimate].join(' · ') : SIGNUP_AVAILABILITY;
+  id('ordering-answer').textContent = open ? 'Preorders are open. Review the price, order deadline and expected arrival date above before paying for this print run.' : SIGNUP_ANSWER;
+  id('signup-intro').textContent = open ? 'Prefer email updates about this run?' : SIGNUP_LABEL;
   return config;
 }
 
@@ -124,7 +120,7 @@ async function submitForm(form, status, dependencies = {}) {
     }
   } catch {
     status.dataset.state = 'error';
-    status.textContent = 'We could not confirm your submission. It may still have reached us. Your answers are still here: you can retry, or use the contact link at the bottom of this page.';
+    status.textContent = 'We could not confirm your submission. It may still have reached us. Your details are still here. Please retry or contact Leath below.';
   } finally {
     cancel(timeout);
     button.disabled = false; button.textContent = buttonText;
@@ -133,12 +129,13 @@ async function submitForm(form, status, dependencies = {}) {
 
 function initGallery() {
   const previews = {
-    'friend-yellow': 'Yellow layout: a portrait, favourite things, This or that choices, shared memories and drawing spaces.',
-    'friend-pink': 'Pink layout: a portrait, favourite things, This or that choices, shared memories and drawing spaces.',
-    'friend-blue': 'Blue layout: a portrait, favourite things, This or that choices, shared memories and drawing spaces.',
-    'friend-green': 'Green layout: a portrait, favourite things, This or that choices, shared memories and drawing spaces.',
-    'about-me': 'All about me: the owner’s portrait, height, favourite colours and season, feelings and habits.',
-    'birthday-calendar': 'The twelve months of the birthday calendar, with space for friends’ names and birthdays.'
+    'friend-yellow': 'Yellow layout with a self-portrait, favourite things, a dinosaur or unicorn choice and a message.',
+    'friend-purple': 'Purple layout with favourite games and books, a pirate or astronaut choice and a message.',
+    'friend-blue': 'Blue layout with a portrait, favourite snacks and choices about superpowers.',
+    'friend-green': 'Green layout with favourite activities, a secret island choice and space for a message.',
+    'about-me': 'About me pages with a portrait, favourite colours, season, feelings and a height chart.',
+    'school': 'A school timetable and space to imagine new lessons, a secret door and a dream playground.',
+    'birthday-calendar': 'The twelve months of the birthday calendar with space to write names and birthdays.'
   };
   const tabs = [...document.querySelectorAll('[data-preview]')];
   const previewImage = document.getElementById('preview-image');
@@ -152,7 +149,7 @@ function initGallery() {
   const imageWrap = document.querySelector('.dialog-image-wrap');
   function selectPreview(tab) {
     tabs.forEach(item => { const selected = item === tab; item.setAttribute('aria-selected', String(selected)); item.tabIndex = selected ? 0 : -1; });
-    previewImage.src = `assets/${tab.dataset.preview}-v4.webp`;
+    previewImage.src = `assets/${tab.dataset.preview}-84.webp`;
     previewImage.alt = previews[tab.dataset.preview];
     previewCaption.textContent = tab.dataset.label;
     previewPanel.setAttribute('aria-labelledby', tab.id);
@@ -171,6 +168,7 @@ function initGallery() {
   });
   if (typeof dialog.showModal === 'function') {
     openPreview.hidden = false;
+    previewImage.addEventListener("click", () => openPreview.click());
     openPreview.addEventListener('click', () => {
       dialogImage.src = previewImage.src; dialogImage.alt = previewImage.alt; dialogTitle.textContent = previewCaption.textContent;
       imageWrap.classList.remove('is-zoomed'); zoomButton.setAttribute('aria-pressed', 'false'); zoomButton.textContent = 'Zoom in';
@@ -192,27 +190,88 @@ function initGallery() {
   }
 }
 
+function signupSource(query) {
+  const ref = new URLSearchParams(query).get('via');
+  return ['parent', 'printable', 'pta', 'school', 'whatsapp', 'instagram', 'email'].includes(ref) ? ref : 'website';
+}
+
+function initSharing() {
+  const share = document.getElementById('share-pages');
+  const mail = document.getElementById('share-mail');
+  const status = document.getElementById('share-status');
+  const url = 'https://allmyfriendsalbum.com/?via=parent#try';
+  if (!navigator.share && !navigator.clipboard?.writeText) return;
+  mail.hidden = true;
+  share.hidden = false;
+  if (!navigator.share) share.textContent = 'Copy a link for another parent';
+  share.addEventListener('click', async () => {
+    status.textContent = '';
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'All My Friends', text: 'Two free friendship pages for the kids to try together.', url });
+        return;
+      } catch (error) { if (error.name === 'AbortError') return; }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      status.textContent = 'Link copied. Share the blank pages with a friend.';
+    } catch {
+      status.textContent = url;
+      mail.hidden = false;
+    }
+  });
+}
+
 function initPage() {
   document.documentElement.classList.add('js');
   initGallery();
+  initSharing();
+  const email = document.getElementById('wl-email');
+  const source = document.querySelector('#waitlistForm input[name="source"]');
+  source.value = signupSource(location.search);
+  const refresh = () => applyOrderConfig(globalThis.ALL_MY_FRIENDS_ORDER, document);
+  let expiryTimer;
   function refreshOrders() {
-    const config = applyOrderConfig(globalThis.ALL_MY_FRIENDS_ORDER, document);
+    clearTimeout(expiryTimer);
+    const config = refresh();
     if (config.stage === 'preorder') {
-      // Recheck before the deadline, also supporting dates beyond timer limits.
       const remaining = Date.parse(config.orderClosesAt) - Date.now();
-      setTimeout(refreshOrders, Math.max(1, Math.min(remaining, 2147483647)));
+      expiryTimer = setTimeout(refreshOrders, Math.max(1, Math.min(remaining, 2147483647)));
     }
   }
   refreshOrders();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) applyOrderConfig(globalThis.ALL_MY_FRIENDS_ORDER, document); });
-  document.querySelectorAll('form[data-form]').forEach(form => {
-    const status = document.getElementById(`${form.dataset.form}-status`);
-    form.addEventListener('submit', event => { event.preventDefault(); submitForm(form, status); });
+  window.addEventListener('pageshow', refreshOrders);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshOrders(); });
+  document.getElementById('order-checkout').addEventListener('click', event => {
+    if (normalizeOrderConfig(globalThis.ALL_MY_FRIENDS_ORDER).stage !== 'preorder') {
+      event.preventDefault();
+      refreshOrders();
+      email.focus();
+    }
   });
-  // URL hashes only target static, neutral return notes; they never confirm a submission.
+  document.querySelectorAll('[data-order-cta]').forEach(link => link.addEventListener('click', () => {
+    if (link.getAttribute('href') === '#waitlist') email.focus({ preventScroll: true });
+  }));
+  function revealDetails() {
+    if (['#privacy', '#feedback'].includes(location.hash)) document.getElementById(location.hash.slice(1)).open = true;
+  }
+  revealDetails();
+  window.addEventListener('hashchange', revealDetails);
+  document.querySelectorAll('form[data-form]').forEach(form => {
+    const status = document.getElementById(form.dataset.form + '-status');
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      await submitForm(form, status);
+      if (form.dataset.form === 'waitlist') {
+        document.getElementById('signup-bonus').textContent = status.dataset.state === 'success'
+          ? 'Get your two free pages' : 'Try two free pages with a friend';
+        source.value = signupSource(location.search);
+      }
+    });
+  });
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { normalizeOrderConfig, applyOrderConfig, submitForm, FORM_TIMEOUT_MS };
+  module.exports = { normalizeOrderConfig, applyOrderConfig, submitForm, FORM_TIMEOUT_MS, signupSource };
 }
 if (typeof document !== 'undefined') initPage();
